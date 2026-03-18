@@ -546,6 +546,37 @@ def run_image_inference(clinical_image, manual_data=None):
     # The score is now always consistent with the visualised mask.
     features = _features_from_mask(img_rgb, binary_mask)
 
+    # ── No-pigmentation check ─────────────────────────────────
+    # GrabCut often captures the ENTIRE face/hand as "foreground".
+    # When the mask is very large (> 55 %) AND the region is not
+    # noticeably darker than normal skin (avg_intensity < 0.55),
+    # there is no specific pigmented lesion in the image.
+    # Threshold 0.55 covers light→medium skin tones (avg_intensity ~0.25–0.52).
+    # Real dark lesions typically read avg_intensity > 0.55.
+    mask_coverage = float(np.mean(binary_mask))
+    no_dark_lesion = (
+        mask_coverage > 0.55 and features["avg_intensity"] < 0.55
+    ) or mask_coverage < 0.02
+
+    if no_dark_lesion and not manual_data:
+        return {
+            "score":    0.0,
+            "severity": "No Pigmentation Detected",
+            "features": {
+                "pigmented_area_pct": round(features["pigmented_area_pct"], 2),
+                "avg_intensity":      round(features["avg_intensity"], 3),
+                "is_skin":            True,
+                "input_method":       "image",
+            },
+            "masks":      _build_legacy_masks(img_rgb, binary_mask),
+            "comparison": _build_comparison(img_rgb, binary_mask),
+            "advisory": (
+                "No significant pigmentation abnormality was detected. "
+                "If you have a specific area of concern, photograph it "
+                "closer up so it fills most of the frame."
+            ),
+        }
+
     score, severity = rule_based_severity(features)
 
     # ── Stage 4: Run dual-modal model (masked input for visualization) ──
